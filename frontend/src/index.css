@@ -1,0 +1,100 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  /* Onça palette */
+  --bg: #0e0d0a;
+  --surface: #1a1810;
+  --surface-hover: #252218;
+  --border: #33301f;
+  --border-hover: #5c5332;
+
+  --text: #f0e8d8;
+  /* B10: bumped from #9c9480 to #b5a98e for 4.5:1 ratio against --bg */
+  --text-muted: #b5a98e;
+
+  --amber: #c6a24a;
+  --amber-hover: #d4af5a;
+  --amber-soft: #a88c3a;
+  --gold-pale: #e8d9a8;
+  --brown: #3d2b1f;
+  --brown-light: #5c4a35;
+  --green-eye: #6b8e5a;
+  --cream: #f5e6c8;
+
+  --error: #e87461;
+
+  --radius: 8px;
+  --focus-ring: 2px solid var(--amber);
+}
+
+body {
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  line-height: 1.5;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+/* ── Skip link (B6) ── */
+.skip-link {
+  position: absolute;
+  top: -100px;
+  left: 0;
+  background: var(--amber);
+  color: var(--bg);
+  padding: 0.5rem 1rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  z-index: 2000;
+  border-radius: 0 0 var(--radius) 0;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 0;
+}
+
+/* ── Tooltip (B2) ── */
+.tooltip-wrapper {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+}
+
+.tooltip-text {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 10px;
+  background: #2a2718;
+  color: var(--cream);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+  z-index: 100;
+  max-width: 260px;
+  text-align: center;
+  white-space: normal;
+}
+
+/* Show on hover OR focus-within (keyboard accessible) */
+.tooltip-wrapper:hover .tooltip-text,
+.tooltip-wrapper:focus-within .tooltip-text {
+  opacity: 1;
+  pointer-events: auto;
+}
