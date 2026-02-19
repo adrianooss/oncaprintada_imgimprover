@@ -9,7 +9,6 @@ function formatSize(bytes) {
   return (bytes / 1048576).toFixed(1) + " MB";
 }
 
-/* ── B2: Accessible tooltip wrapper ── */
 function Tooltip({ id, text, children }) {
   return (
     <div className="tooltip-wrapper">
@@ -28,33 +27,67 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [statusMsg, setStatusMsg] = useState("");
-  const [mode, setMode] = useState("color");
-  const [strength, setStrength] = useState("medium");
+  const [mode, setMode] = useState("auto");
+  const [strength, setStrength] = useState("auto");
   const [dragOver, setDragOver] = useState(false);
   const [lightbox, setLightbox] = useState(null);
+  const [fileHash, setFileHash] = useState(null);
+  const [qualityInfo, setQualityInfo] = useState(null);
+  const [processedWith, setProcessedWith] = useState(null);
+  const [autoEnhance, setAutoEnhance] = useState(false);
+  const [showFlash, setShowFlash] = useState(false);
+
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const panStart = useRef({ x: 0, y: 0 });
+  const panOffset = useRef({ x: 0, y: 0 });
 
   const inputRef = useRef();
   const enhanceBtnRef = useRef();
   const lightboxCloseRef = useRef();
-  const lightboxTriggerRef = useRef(); // B4: restore focus on close
+  const lightboxTriggerRef = useRef();
+  const pendingAutoEnhance = useRef(false);
+
+  // ── Flash de onça ──
+  const triggerFlash = useCallback(() => {
+    setShowFlash(true);
+    setTimeout(() => setShowFlash(false), 800);
+  }, []);
 
   // ── Handle file selection ──
-  const handleFile = useCallback((f) => {
+  const handleFile = useCallback((f, fromPaste = false) => {
     if (!f) return;
     if (!f.type.startsWith("image/")) {
-      setError("Arquivo invalido. Selecione uma imagem (PNG, JPEG, WebP ou BMP).");
+      setError("Arquivo inválido. Selecione uma imagem (PNG, JPEG, WebP ou BMP).");
       return;
     }
+
     setFile(f);
     setPreview(URL.createObjectURL(f));
     setEnhanced(null);
     setError(null);
-    setStatusMsg(`Imagem "${f.name}" carregada. Pressione Enter para melhorar.`);
-  }, []);
+    setFileHash(null);
+    setQualityInfo(null);
+    setProcessedWith(null);
 
-  // Auto-focus "Melhorar" when a file is loaded
+    if (autoEnhance && fromPaste) {
+      pendingAutoEnhance.current = true;
+      setStatusMsg("Imagem colada. Melhorando automaticamente...");
+    } else {
+      setStatusMsg(`Imagem "${f.name}" carregada. Pressione Enter para melhorar.`);
+    }
+  }, [autoEnhance, triggerFlash]);
+
+  // Auto-focus or auto-enhance when file loaded
   useEffect(() => {
-    if (file && enhanceBtnRef.current) {
+    if (!file) return;
+    if (pendingAutoEnhance.current) {
+      pendingAutoEnhance.current = false;
+      // Small delay to let state settle
+      const t = setTimeout(() => enhance(), 100);
+      return () => clearTimeout(t);
+    } else if (enhanceBtnRef.current) {
       requestAnimationFrame(() => enhanceBtnRef.current?.focus());
     }
   }, [file]);
@@ -63,7 +96,7 @@ function App() {
     (e) => {
       e.preventDefault();
       setDragOver(false);
-      handleFile(e.dataTransfer.files[0]);
+      handleFile(e.dataTransfer.files[0], false);
     },
     [handleFile]
   );
@@ -85,7 +118,7 @@ function App() {
           const named = new File([blob], `screenshot_${ts}.${ext}`, {
             type: item.type,
           });
-          handleFile(named);
+          handleFile(named, true);
           break;
         }
       }
@@ -94,22 +127,34 @@ function App() {
     return () => window.removeEventListener("paste", handlePaste);
   }, [handleFile]);
 
-  // ── B4: Lightbox focus trap + Escape ──
+  // ── Lightbox ──
   useEffect(() => {
     if (!lightbox) return;
-
-    // Focus the close button when lightbox opens
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
     requestAnimationFrame(() => lightboxCloseRef.current?.focus());
-
     const onKey = (e) => {
-      if (e.key === "Escape") {
-        closeLightbox();
-      }
-      // Simple focus trap: Tab cycles only on close button inside lightbox
+      if (e.key === "Escape") closeLightbox();
       if (e.key === "Tab") {
-        e.preventDefault();
-        lightboxCloseRef.current?.focus();
+        // Focus trap: cycle through all lightbox focusable elements
+        const lightboxEl = document.querySelector('.lightbox');
+        if (lightboxEl) {
+          const focusable = lightboxEl.querySelectorAll('button');
+          const arr = Array.from(focusable);
+          if (arr.length) {
+            const idx = arr.indexOf(document.activeElement);
+            e.preventDefault();
+            if (e.shiftKey) {
+              arr[idx <= 0 ? arr.length - 1 : idx - 1].focus();
+            } else {
+              arr[idx >= arr.length - 1 ? 0 : idx + 1].focus();
+            }
+          }
+        }
       }
+      if (e.key === "+" || e.key === "=") setZoom((z) => Math.min(5, z + 0.5));
+      if (e.key === "-") setZoom((z) => Math.max(0.5, z - 0.5));
+      if (e.key === "0") { setZoom(1); setPan({ x: 0, y: 0 }); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -119,49 +164,100 @@ function App() {
     lightboxTriggerRef.current = triggerEl;
     setLightbox(url);
   };
-
   const closeLightbox = () => {
     setLightbox(null);
-    // B4: Restore focus to the element that opened it
     requestAnimationFrame(() => lightboxTriggerRef.current?.focus());
+  };
+
+  const handleLightboxWheel = (e) => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? -0.3 : 0.3;
+    setZoom((z) => {
+      const next = Math.max(0.5, Math.min(5, z + delta));
+      if (next <= 1) setPan({ x: 0, y: 0 });
+      return next;
+    });
+  };
+  const handleLightboxMouseDown = (e) => {
+    if (zoom <= 1) return;
+    e.preventDefault();
+    setIsPanning(true);
+    panStart.current = { x: e.clientX, y: e.clientY };
+    panOffset.current = { ...pan };
+  };
+  const handleLightboxMouseMove = (e) => {
+    if (!isPanning) return;
+    setPan({
+      x: panOffset.current.x + (e.clientX - panStart.current.x),
+      y: panOffset.current.y + (e.clientY - panStart.current.y),
+    });
+  };
+  const handleLightboxMouseUp = () => setIsPanning(false);
+  const handleLightboxDblClick = (e) => {
+    e.stopPropagation();
+    if (zoom > 1) { setZoom(1); setPan({ x: 0, y: 0 }); }
+    else setZoom(2.5);
   };
 
   // ── Enhance ──
   const enhance = async () => {
     if (!file) return;
+    triggerFlash();
     setLoading(true);
     setError(null);
     setEnhanced(null);
     setStatusMsg("Processando imagem...");
 
-    const formData = new FormData();
-    formData.append("file", file);
-
     try {
-      const res = await fetch(
-        `${API_URL}/enhance?mode=${mode}&strength=${strength}`,
-        { method: "POST", body: formData }
-      );
-
+      let res;
+      if (fileHash) {
+        res = await fetch(
+          `${API_URL}/enhance-cached?file_hash=${fileHash}&mode=${mode}&strength=${strength}`,
+          { method: "POST" }
+        );
+        if (res.status === 404) { setFileHash(null); res = null; }
+      }
+      if (!res) {
+        const formData = new FormData();
+        formData.append("file", file);
+        res = await fetch(
+          `${API_URL}/enhance?mode=${mode}&strength=${strength}`,
+          { method: "POST", body: formData }
+        );
+      }
       if (!res.ok) {
-        // A3: Parse backend error detail
         let detail = `Erro no servidor: ${res.status}`;
-        try {
-          const body = await res.json();
-          if (body.detail) detail = body.detail;
-        } catch {
-          /* ignore parse errors */
-        }
+        try { const body = await res.json(); if (body.detail) detail = body.detail; } catch {}
         throw new Error(detail);
       }
 
       const blob = await res.blob();
       const w = res.headers.get("X-Image-Width");
       const h = res.headers.get("X-Image-Height");
+      const hash = res.headers.get("X-File-Hash");
+      const actualMode = res.headers.get("X-Image-Mode");
+      const actualStrength = res.headers.get("X-Image-Strength");
+      const qualScore = res.headers.get("X-Quality-Score");
+      const qualWarning = res.headers.get("X-Quality-Warning");
+      const scaleFactor = res.headers.get("X-Scale-Factor");
+      const processingTime = res.headers.get("X-Processing-Time-Ms");
+
+      if (hash) setFileHash(hash);
       setEnhanced(URL.createObjectURL(blob));
 
-      const dims = w && h ? ` Dimensoes: ${w}x${h}px.` : "";
-      setStatusMsg(`Imagem melhorada com sucesso.${dims} Use o botao Download para salvar.`);
+      const qi = {};
+      if (qualScore) qi.score = parseFloat(qualScore);
+      if (qualWarning) qi.warning = qualWarning;
+      if (scaleFactor) qi.scale = parseFloat(scaleFactor);
+      if (actualMode) qi.mode = actualMode;
+      if (actualStrength) qi.strength = actualStrength;
+      if (processingTime) qi.time = parseInt(processingTime);
+      setQualityInfo(qi);
+      setProcessedWith({ mode: actualMode, strength: actualStrength });
+
+      const dims = w && h ? ` Dimensões: ${w}×${h}px.` : "";
+      const timeStr = processingTime ? ` Tempo: ${processingTime}ms.` : "";
+      setStatusMsg(`Imagem melhorada com sucesso.${dims}${timeStr} Use o botão Download para salvar.`);
     } catch (err) {
       setError(err.message || "Falha ao processar imagem. Tente novamente.");
       setStatusMsg("");
@@ -179,14 +275,11 @@ function App() {
   };
 
   const reset = () => {
-    setFile(null);
-    setPreview(null);
-    setEnhanced(null);
-    setError(null);
-    setStatusMsg("");
+    setFile(null); setPreview(null); setEnhanced(null);
+    setError(null); setStatusMsg(""); setFileHash(null);
+    setQualityInfo(null); setProcessedWith(null);
   };
 
-  // B3: Upload zone keyboard handler
   const uploadKeyDown = (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -194,95 +287,101 @@ function App() {
     }
   };
 
+  const settingsChanged = processedWith &&
+    (processedWith.mode !== mode || processedWith.strength !== strength) &&
+    !(mode === "auto" || strength === "auto");
+
+  const modeLabel = (m) => ({
+    auto: "Automático", color: "Colorido", bw: "P&B",
+    highcontrast: "Alto Contraste", scan: "Scan", text: "Texto/Código",
+  }[m] || m);
+
+  const strengthLabel = (s) => ({
+    auto: "Automática", light: "Leve", medium: "Média", heavy: "Forte",
+  }[s] || s);
+
   return (
     <>
-      {/* B6: Skip link */}
+      {/* Flash overlay - pelo de onça com pintas amarelas */}
+      {showFlash && <div className="onca-flash" aria-hidden="true" />}
+
       <a className="skip-link" href="#main-content">
-        Ir para conteudo principal
+        Ir para conteúdo principal
       </a>
 
       <div className="app">
-        {/* ── Header ── */}
         <header className="header">
-          <img src="/logo.svg" alt="" className="header-logo" />
-          <div className="header-text">
-            <h1>Onca Printada</h1>
-            <p>Melhore screenshots de sistemas contabeis e documentos</p>
-          </div>
+          <h1 className="sr-only">Onça Printada — Melhore seus screenshots</h1>
+          <img src="/logo.png" alt="Onça Printada" className="header-logo" />
         </header>
 
-        {/* B6: Main landmark */}
         <main id="main-content">
           {/* ── Controls ── */}
-          <div className="controls" role="toolbar" aria-label="Configuracoes de processamento">
-            {/* B1+B2: label with htmlFor + accessible tooltip */}
-            <Tooltip id="tip-mode" text="Colorido: mantem cores. P&B: texto mais limpo. Alto Contraste: maximo contraste para acessibilidade. Scan: para fotos de papel impresso.">
+          <div className="controls" role="group" aria-label="Configurações de processamento">
+            <Tooltip id="tip-mode" text="Automático: detecta e ajusta. Colorido: mantém cores. P&B: texto limpo. Alto Contraste: acessibilidade. Texto/Código: CSV e editores. Scan: papel impresso.">
               <div className="control-group">
                 <label htmlFor="select-mode">Modo</label>
-                <select
-                  id="select-mode"
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value)}
-                  aria-describedby="tip-mode"
-                >
+                <select id="select-mode" value={mode}
+                  onChange={(e) => setMode(e.target.value)} aria-describedby="tip-mode">
+                  <option value="auto">Automático</option>
                   <option value="color">Colorido</option>
                   <option value="bw">Preto & Branco</option>
                   <option value="highcontrast">Alto Contraste</option>
+                  <option value="text">Texto / Código</option>
                   <option value="scan">Scan de Papel</option>
                 </select>
               </div>
             </Tooltip>
 
             {mode !== "scan" && (
-              <Tooltip id="tip-strength" text="Leve: ajuste sutil, preserva detalhes. Media: equilibrio ideal. Forte: maximo contraste e nitidez.">
+              <Tooltip id="tip-strength" text="Automática: detecta a qualidade e ajusta. Leve: sutil. Média: equilibrado. Forte: máximo contraste.">
                 <div className="control-group">
                   <label htmlFor="select-strength">Intensidade</label>
-                  <select
-                    id="select-strength"
-                    value={strength}
-                    onChange={(e) => setStrength(e.target.value)}
-                    aria-describedby="tip-strength"
-                  >
+                  <select id="select-strength" value={strength}
+                    onChange={(e) => setStrength(e.target.value)} aria-describedby="tip-strength">
+                    <option value="auto">Automática</option>
                     <option value="light">Leve</option>
-                    <option value="medium">Media</option>
+                    <option value="medium">Média</option>
                     <option value="heavy">Forte</option>
                   </select>
                 </div>
               </Tooltip>
             )}
 
+            {/* Checkbox auto-melhoria - discreto */}
+            <Tooltip id="tip-auto" text="Quando ativo, ao colar um print (Ctrl+V) a melhoria é aplicada automaticamente, sem precisar clicar em Melhorar.">
+              <label className="auto-enhance-toggle">
+                <input
+                  type="checkbox"
+                  checked={autoEnhance}
+                  onChange={(e) => setAutoEnhance(e.target.checked)}
+                  aria-describedby="tip-auto"
+                  aria-label="Melhoria automática ao colar"
+                />
+                <span className="auto-enhance-check" />
+                <span className="auto-enhance-label">Auto</span>
+              </label>
+            </Tooltip>
+
             <div className="control-actions">
-              <Tooltip id="tip-enhance" text="Processa a imagem com as configuracoes escolhidas">
-                <button
-                  ref={enhanceBtnRef}
-                  className="btn btn-primary"
-                  onClick={enhance}
-                  disabled={!file || loading}
-                  aria-describedby="tip-enhance"
-                >
-                  {loading ? "Processando..." : "Melhorar"}
+              <Tooltip id="tip-enhance" text="Processa a imagem com as configurações escolhidas">
+                <button ref={enhanceBtnRef} className="btn btn-primary"
+                  onClick={enhance} disabled={!file || loading} aria-describedby="tip-enhance">
+                  {loading ? "Processando..." : settingsChanged ? "Re-processar" : "Melhorar"}
                 </button>
               </Tooltip>
 
               {enhanced && (
                 <Tooltip id="tip-download" text="Salva a imagem melhorada no seu computador como PNG">
-                  <button
-                    className="btn btn-download"
-                    onClick={download}
-                    aria-describedby="tip-download"
-                  >
+                  <button className="btn btn-download" onClick={download} aria-describedby="tip-download">
                     Download
                   </button>
                 </Tooltip>
               )}
 
               {file && (
-                <Tooltip id="tip-clear" text="Remove a imagem atual e volta a tela inicial">
-                  <button
-                    className="btn"
-                    onClick={reset}
-                    aria-describedby="tip-clear"
-                  >
+                <Tooltip id="tip-clear" text="Remove a imagem atual e volta à tela inicial">
+                  <button className="btn" onClick={reset} aria-describedby="tip-clear">
                     Limpar
                   </button>
                 </Tooltip>
@@ -290,51 +389,64 @@ function App() {
             </div>
           </div>
 
-          {/* B5: Live region for status messages */}
-          <div aria-live="polite" aria-atomic="true" className="sr-only">
-            {statusMsg}
-          </div>
+          {/* Quality info */}
+          {qualityInfo && (
+            <div className="quality-info" role="status">
+              {qualityInfo.warning && (
+                <span className="quality-warning">{qualityInfo.warning}</span>
+              )}
+              {qualityInfo.mode && (
+                <span className="quality-badge">
+                  {modeLabel(qualityInfo.mode)} / {strengthLabel(qualityInfo.strength)}
+                </span>
+              )}
+              {qualityInfo.score !== undefined && (
+                <span className="quality-badge" title="Score de qualidade da imagem original">
+                  Qualidade: {Math.round(qualityInfo.score * 100)}%
+                </span>
+              )}
+              {qualityInfo.scale > 1 && (
+                <span className="quality-badge">Escala: {qualityInfo.scale.toFixed(1)}x</span>
+              )}
+              {qualityInfo.time && (
+                <span className="quality-badge">{qualityInfo.time}ms</span>
+              )}
+            </div>
+          )}
 
-          {/* ── Loading ── */}
+          {settingsChanged && enhanced && (
+            <div className="settings-hint" role="status">
+              Configurações alteradas. Clique "Re-processar" para aplicar.
+            </div>
+          )}
+
+          <div aria-live="polite" aria-atomic="true" className="sr-only">{statusMsg}</div>
+
           {loading && (
-            <div className="loading-bar" role="progressbar" aria-label="Processando imagem">
+            <div className="loading-bar" role="progressbar" aria-label="Processando imagem" aria-valuemin="0" aria-valuemax="100">
               <div className="fill" />
             </div>
           )}
 
-          {/* B5: Error with role=alert */}
-          {error && (
-            <div className="status-error" role="alert">
-              {error}
-            </div>
-          )}
+          {error && <div className="status-error" role="alert">{error}</div>}
 
-          {/* ── Upload zone (B3) ── */}
+          {/* Upload zone */}
           {!file && (
             <div
               className={`upload-zone ${dragOver ? "drag-over" : ""}`}
-              role="button"
-              tabIndex={0}
-              aria-label="Area de upload. Clique, arraste uma imagem ou pressione Ctrl+V para colar um print screen"
+              role="button" tabIndex={0}
+              aria-label="Área de upload. Clique, arraste uma imagem ou pressione Ctrl+V para colar um print screen"
               onClick={() => inputRef.current?.click()}
               onKeyDown={uploadKeyDown}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOver(true);
-              }}
+              onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
               onDragLeave={() => setDragOver(false)}
               onDrop={handleDrop}
             >
-              <input
-                ref={inputRef}
-                type="file"
-                accept="image/*"
-                aria-hidden="true"
-                tabIndex={-1}
-                onChange={(e) => handleFile(e.target.files[0])}
-              />
+              <input ref={inputRef} type="file" accept="image/*"
+                aria-hidden="true" tabIndex={-1}
+                onChange={(e) => handleFile(e.target.files[0], false)} />
               <div className="upload-content">
-                <img src="/logo.svg" alt="" className="upload-logo" />
+                <img src="/favicon.svg" alt="" className="upload-logo" />
                 <p className="label">
                   <strong>Clique aqui</strong> ou arraste uma imagem
                   <br />
@@ -344,7 +456,7 @@ function App() {
             </div>
           )}
 
-          {/* ── Side-by-side comparison (B7) ── */}
+          {/* Side-by-side */}
           {file && (
             <div className="compare">
               <section className="panel" role="region" aria-label="Imagem original">
@@ -353,21 +465,11 @@ function App() {
                   <span>{formatSize(file.size)}</span>
                 </div>
                 <div className="panel-body">
-                  {/* B8: image as button, keyboard accessible */}
-                  <div
-                    className="img-button"
-                    role="button"
-                    tabIndex={0}
+                  <div className="img-button" role="button" tabIndex={0}
                     aria-label="Ampliar imagem original"
                     onClick={(e) => openLightbox(preview, e.currentTarget)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        openLightbox(preview, e.currentTarget);
-                      }
-                    }}
-                  >
-                    <img src={preview} alt="Imagem original carregada pelo usuario" />
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openLightbox(preview, e.currentTarget); } }}>
+                    <img src={preview} alt="Imagem original carregada pelo usuário" />
                   </div>
                 </div>
               </section>
@@ -379,26 +481,15 @@ function App() {
                 </div>
                 <div className="panel-body">
                   {enhanced ? (
-                    <div
-                      className="img-button"
-                      role="button"
-                      tabIndex={0}
+                    <div className="img-button" role="button" tabIndex={0}
                       aria-label="Ampliar imagem melhorada"
                       onClick={(e) => openLightbox(enhanced, e.currentTarget)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          openLightbox(enhanced, e.currentTarget);
-                        }
-                      }}
-                    >
-                      <img src={enhanced} alt="Imagem apos processamento de melhoria" />
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openLightbox(enhanced, e.currentTarget); } }}>
+                      <img src={enhanced} alt="Imagem após processamento de melhoria" />
                     </div>
                   ) : (
                     <div className="placeholder">
-                      {loading
-                        ? "Processando..."
-                        : 'Clique "Melhorar" ou pressione Enter'}
+                      {loading ? "Processando..." : 'Clique "Melhorar" ou pressione Enter'}
                     </div>
                   )}
                 </div>
@@ -408,32 +499,40 @@ function App() {
         </main>
       </div>
 
-      {/* ── B4: Lightbox as dialog ── */}
+      {/* Lightbox */}
       {lightbox && (
-        <div
-          className="lightbox"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Visualizacao ampliada da imagem"
-          onClick={closeLightbox}
-        >
-          <button
-            ref={lightboxCloseRef}
-            className="lightbox-close"
-            onClick={closeLightbox}
-            aria-label="Fechar visualizacao"
-          >
-            &times;
-          </button>
-          <div
-            className="lightbox-content"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <img src={lightbox} alt="Imagem ampliada" />
-            <span className="lightbox-hint">
-              Esc para fechar
-            </span>
+        <div className="lightbox" role="dialog" aria-modal="true"
+          aria-label="Visualização ampliada da imagem"
+          onClick={closeLightbox} onWheel={handleLightboxWheel}>
+          <button ref={lightboxCloseRef} className="lightbox-close"
+            onClick={closeLightbox} aria-label="Fechar visualização">&times;</button>
+
+          <div className="lightbox-zoom-controls" onClick={(e) => e.stopPropagation()}>
+            <button className="zoom-btn" onClick={() => setZoom((z) => Math.min(5, z + 0.5))}
+              aria-label="Aumentar zoom" title="Aumentar zoom (+)">+</button>
+            <span className="zoom-level">{Math.round(zoom * 100)}%</span>
+            <button className="zoom-btn" onClick={() => { setZoom((z) => Math.max(0.5, z - 0.5)); if (zoom <= 1.5) setPan({ x: 0, y: 0 }); }}
+              aria-label="Diminuir zoom" title="Diminuir zoom (-)">-</button>
+            <button className="zoom-btn zoom-btn-text"
+              onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}
+              aria-label="Ajustar na tela" title="Ajustar na tela (0)">Ajustar</button>
           </div>
+
+          <div className={`lightbox-content ${isPanning ? "panning" : ""} ${zoom > 1 ? "zoomed" : ""}`}
+            onClick={(e) => e.stopPropagation()}
+            onMouseDown={handleLightboxMouseDown} onMouseMove={handleLightboxMouseMove}
+            onMouseUp={handleLightboxMouseUp} onMouseLeave={handleLightboxMouseUp}
+            onDoubleClick={handleLightboxDblClick}>
+            <img src={lightbox} alt="Imagem ampliada" draggable={false}
+              style={{
+                transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
+                transition: isPanning ? "none" : "transform 0.2s ease",
+              }} />
+          </div>
+
+          <span className="lightbox-hint">
+            Scroll = zoom | Duplo-clique = 250% | Arrastar = mover | Esc = fechar
+          </span>
         </div>
       )}
     </>

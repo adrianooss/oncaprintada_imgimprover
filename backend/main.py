@@ -6,10 +6,19 @@ import cv2
 import numpy as np
 from PIL import Image, ImageEnhance
 import io
+import hashlib
+import os
+import time
+import tempfile
 
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
 MAX_OUTPUT_WIDTH = 4000
 ALLOWED_TYPES = {"image/png", "image/jpeg", "image/webp", "image/bmp", "image/tiff"}
+
+# Cache directory for re-processing without re-upload (Melhoria 5)
+CACHE_DIR = os.path.join(tempfile.gettempdir(), "oncaprintada_cache")
+CACHE_TTL = 30 * 60  # 30 minutes
+os.makedirs(CACHE_DIR, exist_ok=True)
 
 app = FastAPI(title="Onça Printada API")
 
@@ -31,123 +40,305 @@ def bytes_to_cv2(image_bytes: bytes) -> np.ndarray:
     if img is None:
         raise HTTPException(
             status_code=422,
-            detail="Formato de imagem nao reconhecido. Use PNG, JPEG, WebP ou BMP.",
+            detail="Formato de imagem não reconhecido. Use PNG, JPEG, WebP ou BMP.",
         )
     return img
 
 
-def upscale(img: np.ndarray, target_width: int = 2400) -> np.ndarray:
-    """Upscale with INTER_LANCZOS4 -- best for text. Only upscales, never shrinks."""
+# ---------------------------------------------------------------------------
+# Melhoria 2: Upscaling inteligente
+# ---------------------------------------------------------------------------
+
+def smart_upscale(img: np.ndarray, target_width: int = 2400) -> tuple[np.ndarray, float]:
+    """
+    Upscale inteligente que adapta estrategia ao fator de escala.
+
+    - Fator <= 2x: Lanczos (excelente nesse range)
+    - Fator 2x-4x: INTER_CUBIC em 2 passos com bilateral leve entre eles
+    - Fator > 4x: limita a 3x para evitar distorcao grave
+
+    Retorna (imagem, fator_de_escala_aplicado).
+    """
     h, w = img.shape[:2]
     if w >= target_width:
-        return img
+        return img, 1.0
+
     target_width = min(target_width, MAX_OUTPUT_WIDTH)
     scale = target_width / w
-    return cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_LANCZOS4)
+
+    if scale <= 2.0:
+        # Lanczos eh excelente ate 2x
+        result = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_LANCZOS4)
+        return result, scale
+
+    if scale <= 4.0:
+        # 2 passos: primeiro CUBIC ate metade, bilateral leve, depois Lanczos o restante
+        step1_scale = scale ** 0.5  # raiz quadrada divide em 2 passos iguais
+        img = cv2.resize(img, None, fx=step1_scale, fy=step1_scale, interpolation=cv2.INTER_CUBIC)
+        # Bilateral leve entre passos para suavizar artifacts sem borrar bordas
+        img = cv2.bilateralFilter(img, 5, 20, 20)
+        remaining = scale / step1_scale
+        result = cv2.resize(img, None, fx=remaining, fy=remaining, interpolation=cv2.INTER_LANCZOS4)
+        return result, scale
+
+    # Fator > 4x: limitar a 3x para nao produzir lixo
+    capped_scale = 3.0
+    step1_scale = capped_scale ** 0.5
+    img = cv2.resize(img, None, fx=step1_scale, fy=step1_scale, interpolation=cv2.INTER_CUBIC)
+    img = cv2.bilateralFilter(img, 5, 20, 20)
+    remaining = capped_scale / step1_scale
+    result = cv2.resize(img, None, fx=remaining, fy=remaining, interpolation=cv2.INTER_LANCZOS4)
+    return result, capped_scale
 
 
-def gentle_sharpen(img: np.ndarray, strength: float = 0.5) -> np.ndarray:
-    """Unsharp mask -- much gentler than kernel sharpen. Preserves detail."""
-    blurred = cv2.GaussianBlur(img, (0, 0), 3)
+def gentle_sharpen(img: np.ndarray, strength: float = 0.5, sigma: float = 3.0) -> np.ndarray:
+    """Unsharp mask. sigma controla a frequencia alvo do sharpen."""
+    blurred = cv2.GaussianBlur(img, (0, 0), sigma)
     return cv2.addWeighted(img, 1.0 + strength, blurred, -strength, 0)
 
 
 # ---------------------------------------------------------------------------
-# MELHORIA 1: Detecção seletiva de texto claro
+# Melhoria 1: Auto-deteccao de qualidade
+# ---------------------------------------------------------------------------
+
+def analyze_input_quality(img: np.ndarray) -> dict:
+    """
+    Analisa a qualidade da imagem de entrada para decidir intensidade do processamento.
+
+    Retorna dict com:
+    - score: 0.0 (pessima) a 1.0 (excelente)
+    - suggested_strength: "light" | "medium" | "heavy"
+    - warnings: lista de avisos
+    - details: metricas individuais
+    """
+    h, w = img.shape[:2]
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
+    warnings = []
+    details = {}
+
+    # 1. Dimensoes -- baseado em pixel count (screenshots contabeis sao frequentemente
+    # faixas horizontais largas e baixas, ex: 1500x243, que nao devem ser penalizadas)
+    pixel_count = w * h
+    if pixel_count < 50_000:  # ~220x220 ou menor
+        dim_score = 0.1
+        warnings.append(f"Imagem muito pequena ({w}×{h}). Ampliação limitada para evitar distorção.")
+    elif pixel_count < 200_000:  # ~450x450 ou menor
+        dim_score = 0.35
+        warnings.append(f"Imagem pequena ({w}×{h}). Resultados podem ter perda de nitidez.")
+    elif pixel_count < 500_000:
+        dim_score = 0.6
+    elif pixel_count > 2_000_000:
+        dim_score = 1.0
+    else:
+        dim_score = 0.8
+    details["dimensoes"] = round(dim_score, 2)
+
+    # 2. Contraste -- desvio padrao do histograma
+    std_dev = float(np.std(gray))
+    if std_dev > 60:
+        contrast_score = 1.0
+    elif std_dev > 40:
+        contrast_score = 0.7
+    elif std_dev > 25:
+        contrast_score = 0.4
+    else:
+        contrast_score = 0.2
+    details["contraste"] = round(contrast_score, 2)
+
+    # 3. Nitidez -- variancia do Laplaciano
+    laplacian_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    if laplacian_var > 500:
+        sharpness_score = 1.0
+    elif laplacian_var > 200:
+        sharpness_score = 0.7
+    elif laplacian_var > 50:
+        sharpness_score = 0.4
+    else:
+        sharpness_score = 0.15
+    details["nitidez"] = round(sharpness_score, 2)
+
+    # 4. Texto claro -- porcentagem de pixels cinza medio (100-220) perto de fundo branco
+    bg_mask = gray > 230
+    light_text = (gray >= 100) & (gray <= 220)
+    if bg_mask.sum() > 0:
+        light_text_ratio = light_text.sum() / max(bg_mask.sum(), 1)
+        text_score = max(0.0, 1.0 - light_text_ratio * 2)
+    else:
+        text_score = 0.8
+    details["texto_claro"] = round(text_score, 2)
+
+    # Score final ponderado — dimensoes sao o maior indicador para screenshots
+    score = (dim_score * 0.40 + contrast_score * 0.20 +
+             sharpness_score * 0.15 + text_score * 0.25)
+    score = round(min(1.0, max(0.0, score)), 2)
+
+    # Decisao de intensidade
+    if score >= 0.70:
+        suggested = "light"
+    elif score >= 0.45:
+        suggested = "medium"
+    else:
+        suggested = "heavy"
+
+    return {
+        "score": score,
+        "suggested_strength": suggested,
+        "warnings": warnings,
+        "details": details,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Melhoria 3: Mascara de cromaticidade (protege highlights coloridos)
+# ---------------------------------------------------------------------------
+
+def compute_chroma_mask(lab: np.ndarray, threshold: float = 50.0) -> np.ndarray:
+    """
+    Calcula mascara de protecao baseada na cromaticidade (saturacao) no espaco LAB.
+
+    Pixels com alta cromaticidade (highlights coloridos, fundos vermelhos,
+    anotacoes manuais) recebem valor alto na mascara = menos processamento.
+
+    Retorna mascara float32 de 0.0 (sem protecao) a 1.0 (protecao total).
+    """
+    l, a, b = cv2.split(lab)
+
+    # Canal A e B no LAB do OpenCV: 0-255 com 128 = neutro
+    a_centered = a.astype(np.float32) - 128.0
+    b_centered = b.astype(np.float32) - 128.0
+
+    chroma = np.sqrt(a_centered ** 2 + b_centered ** 2)
+
+    # Mascara proporcional: chroma 0-30 = sem protecao, 30-threshold = crescente, >threshold = total
+    mask = np.clip((chroma - 20.0) / (threshold - 20.0), 0.0, 1.0)
+
+    return mask
+
+
+# ---------------------------------------------------------------------------
+# Melhoria 4: Mascara de fundo estrutural (protege linhas alternadas)
+# ---------------------------------------------------------------------------
+
+def compute_bg_protection_mask(l_channel: np.ndarray) -> np.ndarray:
+    """
+    Detecta regioes de fundo uniforme (linhas alternadas de tabelas, areas brancas)
+    que nao devem receber gamma agressivo.
+
+    Fundo uniforme = L > 215 E variancia local baixa.
+
+    Retorna mascara float32 de 0.0 (nao proteger) a 1.0 (proteger totalmente).
+    """
+    l_float = l_channel.astype(np.float32)
+
+    # Variancia local usando box filter
+    mean = cv2.blur(l_float, (15, 15))
+    mean_sq = cv2.blur(l_float ** 2, (15, 15))
+    variance = mean_sq - mean ** 2
+    variance = np.maximum(variance, 0)
+    std_local = np.sqrt(variance)
+
+    # Fundo claro com baixa variancia = area uniforme (fundo de tabela)
+    bright_mask = l_float > 215.0
+    uniform_mask = std_local < 10.0
+
+    # Combinar: regioes claras E uniformes recebem protecao
+    bg_mask = (bright_mask & uniform_mask).astype(np.float32)
+
+    # Suavizar bordas da mascara para evitar transicoes abruptas
+    bg_mask = cv2.GaussianBlur(bg_mask, (11, 11), 0)
+
+    return bg_mask
+
+
+# ---------------------------------------------------------------------------
+# Escurecimento seletivo de texto claro (Melhoria 1 original - mantido)
 # ---------------------------------------------------------------------------
 
 def darken_light_text(gray: np.ndarray, strength: str = "medium") -> np.ndarray:
     """
     Detecta texto cinza claro sobre fundo branco e escurece seletivamente.
-
-    Problema: sistemas contábeis usam cor cinza (#888, #999, #aaa) para
-    valores numéricos. Isso fica quase invisível em screenshot.
-
-    Solução: Detectar pixels que são "quase brancos mas não brancos" (meios-tons
-    altos) que ficam próximos de pixels brancos puros -- esses são texto claro.
-    Escurecer seletivamente esses pixels sem tocar no fundo.
     """
     result = gray.astype(np.float32)
 
-    # Detectar fundo: pixels muito claros (> 230)
     bg_mask = gray > 230
-
-    # Detectar "texto claro": pixels no range 120-220 (cinza médio a claro)
-    # Esses são os números R$ 621,33 em cinza que precisam escurecer
     light_text_mask = (gray >= 100) & (gray <= 220)
 
-    # Refinar: só considerar como "texto claro" se estiver perto de fundo branco
-    # Dilatar a máscara de fundo para pegar vizinhança
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
     near_bg = cv2.dilate(bg_mask.astype(np.uint8), kernel, iterations=2) > 0
-
-    # Texto claro = meio-tom que está perto de fundo branco
     text_to_darken = light_text_mask & near_bg & ~bg_mask
 
-    # Escurecer proporcionalmente: quanto mais claro o texto, mais escurecer
-    # Um pixel de valor 200 (quase branco) precisa de mais ajuste que 130 (já escuro)
     factor = {"light": 0.70, "medium": 0.55, "heavy": 0.40}[strength]
-
     pixels = result[text_to_darken]
-    # Mapear: pixel 200 -> ~110, pixel 150 -> ~82, pixel 120 -> ~66
     result[text_to_darken] = pixels * factor
 
     return np.clip(result, 0, 255).astype(np.uint8)
 
 
 # ---------------------------------------------------------------------------
-# MELHORIA 3: Gamma correction adaptativa
+# Gamma com protecao de mascaras (Melhorias 3+4 integradas)
 # ---------------------------------------------------------------------------
 
-def adaptive_gamma(gray: np.ndarray, strength: str = "medium") -> np.ndarray:
+def protected_gamma(l_channel: np.ndarray, gamma: float,
+                    chroma_mask: np.ndarray = None,
+                    bg_mask: np.ndarray = None) -> np.ndarray:
     """
-    Gamma correction que escurece meios-tons sem afetar extremos.
+    Aplica gamma correction no canal L com protecao de mascaras.
 
-    Melhor que CLAHE para screenshots porque:
-    - CLAHE redistribui o histograma inteiro (pode clarear o que já é claro)
-    - Gamma < 1 escurece seletivamente os meios-tons (o texto cinza)
-      sem tocar no branco puro ou preto puro
+    - chroma_mask: protege highlights coloridos (do compute_chroma_mask)
+    - bg_mask: protege fundos estruturais (do compute_bg_protection_mask)
+
+    Pixels protegidos recebem gamma reduzido proporcionalmente.
     """
-    gamma = {"light": 0.85, "medium": 0.70, "heavy": 0.55}[strength]
-
-    # Build lookup table
     inv_gamma = 1.0 / gamma
-    table = np.array([
-        ((i / 255.0) ** inv_gamma) * 255
-        for i in range(256)
-    ]).astype(np.uint8)
+    table = np.array([((i / 255.0) ** inv_gamma) * 255 for i in range(256)]).astype(np.uint8)
 
-    return cv2.LUT(gray, table)
+    l_gamma = cv2.LUT(l_channel, table)
+
+    # Combinar mascaras de protecao
+    protection = np.zeros(l_channel.shape, dtype=np.float32)
+    if chroma_mask is not None:
+        protection = np.maximum(protection, chroma_mask)
+    if bg_mask is not None:
+        protection = np.maximum(protection, bg_mask * 0.6)  # fundo recebe 60% protecao
+
+    if protection.max() > 0:
+        l_orig = l_channel.astype(np.float32)
+        l_new = l_gamma.astype(np.float32)
+        result = l_new * (1.0 - protection) + l_orig * protection
+        return np.clip(result, 0, 255).astype(np.uint8)
+
+    return l_gamma
 
 
-def adaptive_gamma_color(img: np.ndarray, strength: str = "medium") -> np.ndarray:
-    """Gamma correction on L channel only, preserving color."""
-    gamma = {"light": 0.85, "medium": 0.75, "heavy": 0.60}[strength]
+def protected_clahe(l_channel: np.ndarray, clip_limit: float,
+                    chroma_mask: np.ndarray = None) -> np.ndarray:
+    """
+    CLAHE no canal L com protecao de cromaticidade.
+    Pixels coloridos recebem menos CLAHE.
+    """
+    clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=(8, 8))
+    l_clahe = clahe.apply(l_channel)
 
-    inv_gamma = 1.0 / gamma
-    table = np.array([
-        ((i / 255.0) ** inv_gamma) * 255
-        for i in range(256)
-    ]).astype(np.uint8)
+    if chroma_mask is not None and chroma_mask.max() > 0:
+        l_orig = l_channel.astype(np.float32)
+        l_new = l_clahe.astype(np.float32)
+        result = l_new * (1.0 - chroma_mask) + l_orig * chroma_mask
+        return np.clip(result, 0, 255).astype(np.uint8)
 
-    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
-    l, a, b = cv2.split(lab)
-    l = cv2.LUT(l, table)
-    result = cv2.merge([l, a, b])
-    return cv2.cvtColor(result, cv2.COLOR_LAB2BGR)
+    return l_clahe
 
 
 # ---------------------------------------------------------------------------
-# MELHORIA 4: Bilateral filter (preserva bordas, ideal para screenshots)
+# Denoise inteligente
 # ---------------------------------------------------------------------------
 
 def smart_denoise(img: np.ndarray, strength: str = "medium", is_scan: bool = False):
     """
     Para screenshots: bilateral filter (preserva bordas de texto)
-    Para scans: NLMeans (melhor com ruído de papel/scanner)
+    Para scans: NLMeans (melhor com ruido de papel/scanner)
     """
     if is_scan:
-        # NLMeans para scans -- lida com ruído gaussiano de scanner
         if len(img.shape) == 2:
             h = {"light": 6, "medium": 10, "heavy": 14}[strength]
             return cv2.fastNlMeansDenoising(img, None, h, 7, 21)
@@ -155,101 +346,83 @@ def smart_denoise(img: np.ndarray, strength: str = "medium", is_scan: bool = Fal
             h = {"light": 4, "medium": 8, "heavy": 12}[strength]
             return cv2.fastNlMeansDenoisingColored(img, None, h, h, 7, 21)
     else:
-        # Bilateral para screenshots -- preserva bordas nítidas do texto renderizado
-        # d=diameter, sigmaColor, sigmaSpace
         params = {
             "light":  (5,  25, 25),
             "medium": (7,  40, 40),
             "heavy":  (9,  60, 60),
         }[strength]
         d, sc, ss = params
-        if len(img.shape) == 2:
-            return cv2.bilateralFilter(img, d, sc, ss)
-        else:
-            return cv2.bilateralFilter(img, d, sc, ss)
+        return cv2.bilateralFilter(img, d, sc, ss)
 
 
 # ---------------------------------------------------------------------------
-# Enhancement pipelines (reescritos)
+# Enhancement pipelines
 # ---------------------------------------------------------------------------
 
-def enhance_screenshot(img: np.ndarray, strength: str = "medium") -> np.ndarray:
+def enhance_screenshot(img: np.ndarray, strength: str = "medium") -> tuple[np.ndarray, float]:
     """
     COLORIDO - para screenshots de sistemas web/ERP.
 
-    Pipeline v2:
-    1. Upscale (Lanczos)
-    2. Bilateral denoise (preserva bordas)  [MELHORIA 4]
-    3. Gamma correction no canal L apenas   [MELHORIA 3]
-    4. CLAHE suave no canal L apenas        [MELHORIA 2: só L, nunca A/B]
-    5. Gentle sharpen
-
-    Canais A/B (cor) NUNCA são tocados = highlights preservados [MELHORIA 2]
+    Pipeline v3 com mascaras de protecao:
+    1. Smart upscale (Melhoria 2)
+    2. Bilateral denoise
+    3. LAB split
+    4. Gamma com protecao de chroma + fundo (Melhorias 3+4)
+    5. CLAHE com protecao de chroma (Melhoria 3)
+    6. Gentle sharpen
     """
-    if strength == "heavy":
-        img = upscale(img, 3200)
-    else:
-        img = upscale(img, 2400)
+    target = 3200 if strength == "heavy" else 2400
+    img, scale_factor = smart_upscale(img, target)
 
-    # Melhoria 4: bilateral em vez de NLMeans
     img = smart_denoise(img, strength, is_scan=False)
 
-    # Melhoria 2+3: processar APENAS canal L, preservar A/B intactos
+    # LAB split -- A e B NUNCA sao tocados
     lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
     l, a, b = cv2.split(lab)
 
-    # Melhoria 3: gamma correction nos meios-tons
+    # Mascaras de protecao
+    chroma_mask = compute_chroma_mask(lab)
+    bg_mask = compute_bg_protection_mask(l)
+
+    # Gamma com protecao
     gamma = {"light": 0.88, "medium": 0.78, "heavy": 0.65}[strength]
-    inv_gamma = 1.0 / gamma
-    table = np.array([((i / 255.0) ** inv_gamma) * 255 for i in range(256)]).astype(np.uint8)
-    l = cv2.LUT(l, table)
+    l = protected_gamma(l, gamma, chroma_mask, bg_mask)
 
-    # CLAHE suave -- complementa o gamma para detalhes locais
+    # CLAHE com protecao
     clip = {"light": 1.0, "medium": 1.5, "heavy": 2.0}[strength]
-    l = cv2.createCLAHE(clipLimit=clip, tileGridSize=(8, 8)).apply(l)
+    l = protected_clahe(l, clip, chroma_mask)
 
-    # Merge: A e B intocados = cores/highlights 100% preservados
+    # Merge: A e B intocados
     enhanced = cv2.merge([l, a, b])
     enhanced = cv2.cvtColor(enhanced, cv2.COLOR_LAB2BGR)
 
-    # Sharpen suave
+    # Sharpen
     sharp = {"light": 0.25, "medium": 0.4, "heavy": 0.6}[strength]
     enhanced = gentle_sharpen(enhanced, sharp)
 
-    return enhanced
+    return enhanced, scale_factor
 
 
-def enhance_screenshot_bw(img: np.ndarray, strength: str = "medium") -> np.ndarray:
+def enhance_screenshot_bw(img: np.ndarray, strength: str = "medium") -> tuple[np.ndarray, float]:
     """
-    P&B - para screenshots quando cor não importa.
-
-    Pipeline v2:
-    1. Upscale
-    2. Grayscale
-    3. Bilateral denoise                   [MELHORIA 4]
-    4. Gamma correction (meios-tons)       [MELHORIA 3]
-    5. Escurecimento seletivo texto claro  [MELHORIA 1]
-    6. CLAHE suave
-    7. Gentle sharpen
-    8. Contrast boost
+    P&B - para screenshots quando cor nao importa.
     """
-    if strength == "heavy":
-        img = upscale(img, 3200)
-    else:
-        img = upscale(img, 2400)
+    target = 3200 if strength == "heavy" else 2400
+    img, scale_factor = smart_upscale(img, target)
 
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-
-    # Melhoria 4: bilateral preserva bordas do texto
     gray = smart_denoise(gray, strength, is_scan=False)
 
-    # Melhoria 3: gamma correction -- escurece meios-tons (texto cinza)
-    gray = adaptive_gamma(gray, strength)
+    # Gamma
+    gamma = {"light": 0.85, "medium": 0.70, "heavy": 0.55}[strength]
+    inv_gamma = 1.0 / gamma
+    table = np.array([((i / 255.0) ** inv_gamma) * 255 for i in range(256)]).astype(np.uint8)
+    gray = cv2.LUT(gray, table)
 
-    # Melhoria 1: escurecer texto claro seletivamente
+    # Escurecer texto claro
     gray = darken_light_text(gray, strength)
 
-    # CLAHE suave -- complementa gamma
+    # CLAHE
     clip = {"light": 1.0, "medium": 1.5, "heavy": 2.5}[strength]
     gray = cv2.createCLAHE(clipLimit=clip, tileGridSize=(8, 8)).apply(gray)
 
@@ -257,99 +430,71 @@ def enhance_screenshot_bw(img: np.ndarray, strength: str = "medium") -> np.ndarr
     sharp = {"light": 0.25, "medium": 0.4, "heavy": 0.6}[strength]
     gray = gentle_sharpen(gray, sharp)
 
-    # Contrast boost final
+    # Contrast boost
     pil = Image.fromarray(gray)
     contrast = {"light": 1.1, "medium": 1.3, "heavy": 1.5}[strength]
     pil = ImageEnhance.Contrast(pil).enhance(contrast)
 
-    return np.array(pil)
+    return np.array(pil), scale_factor
 
 
-def enhance_highcontrast(img: np.ndarray, strength: str = "medium") -> np.ndarray:
+def enhance_highcontrast(img: np.ndarray, strength: str = "medium") -> tuple[np.ndarray, float]:
     """
     ALTO CONTRASTE - acessibilidade.
-
-    Pipeline v2:
-    1. Upscale
-    2. Grayscale
-    3. Bilateral denoise                   [MELHORIA 4]
-    4. Gamma agressivo                     [MELHORIA 3]
-    5. Escurecimento seletivo texto claro  [MELHORIA 1]
-    6. Background whitening (Otsu)
-    7. Text darkening
-    8. Sharpen + contrast
     """
-    if strength == "heavy":
-        img = upscale(img, 3200)
-    else:
-        img = upscale(img, 2400)
+    target = 3200 if strength == "heavy" else 2400
+    img, scale_factor = smart_upscale(img, target)
 
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-
-    # Melhoria 4: bilateral
     gray = smart_denoise(gray, strength, is_scan=False)
 
-    # Melhoria 3: gamma agressivo para escurecer texto
     gamma_val = {"light": 0.65, "medium": 0.50, "heavy": 0.38}[strength]
     inv_gamma = 1.0 / gamma_val
     table = np.array([((i / 255.0) ** inv_gamma) * 255 for i in range(256)]).astype(np.uint8)
     gray = cv2.LUT(gray, table)
 
-    # Melhoria 1: escurecer texto claro
     gray = darken_light_text(gray, strength)
 
-    # CLAHE forte
     clip = {"light": 2.5, "medium": 3.5, "heavy": 5.0}[strength]
     gray = cv2.createCLAHE(clipLimit=clip, tileGridSize=(8, 8)).apply(gray)
 
-    # Background whitening via Otsu
     _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     result = gray.copy()
     result[mask == 255] = 255
 
-    # Darken text
     text_pixels = result[mask == 0].astype(np.int16)
     darken = {"light": 30, "medium": 50, "heavy": 70}[strength]
     result[mask == 0] = np.clip(text_pixels - darken, 0, 255).astype(np.uint8)
 
-    # Sharpen
     sharp = {"light": 0.3, "medium": 0.4, "heavy": 0.5}[strength]
     result = gentle_sharpen(result, sharp)
 
-    # Final contrast boost
     pil = Image.fromarray(result)
     boost = {"light": 1.3, "medium": 1.6, "heavy": 2.0}[strength]
     pil = ImageEnhance.Contrast(pil).enhance(boost)
 
-    return np.array(pil)
+    return np.array(pil), scale_factor
 
 
-def enhance_scan(img: np.ndarray) -> np.ndarray:
+def enhance_scan(img: np.ndarray) -> tuple[np.ndarray, float]:
     """
     SCAN DE PAPEL - para fotos/scans de documentos impressos.
-    Usa NLMeans (ideal para ruído de scanner) + adaptive threshold.
     """
-    img = upscale(img, 2400)
+    img, scale_factor = smart_upscale(img, 2400)
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
-    # NLMeans para scans -- lida com ruído de scanner
     gray = smart_denoise(gray, "heavy", is_scan=True)
-
-    # CLAHE
     gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
 
-    # Adaptive threshold -- OK para scans de papel
     thresh = cv2.adaptiveThreshold(
         gray, 255,
         cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
         cv2.THRESH_BINARY, 21, 5,
     )
 
-    # Morphology
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
     cleaned = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, kernel)
 
-    # Deskew
     coords = np.column_stack(np.where(cleaned > 0))
     if len(coords) > 100:
         angle = cv2.minAreaRect(coords)[-1]
@@ -366,7 +511,97 @@ def enhance_scan(img: np.ndarray) -> np.ndarray:
                 borderMode=cv2.BORDER_REPLICATE,
             )
 
-    return cleaned
+    return cleaned, scale_factor
+
+
+# ---------------------------------------------------------------------------
+# Melhoria 7: Modo Texto/Codigo para CSV
+# ---------------------------------------------------------------------------
+
+def enhance_text(img: np.ndarray, strength: str = "medium") -> tuple[np.ndarray, float]:
+    """
+    TEXTO / CODIGO - para screenshots de editores de texto, CSV, logs.
+
+    Pipeline otimizada para monospaced text:
+    1. Smart upscale
+    2. Bilateral MINIMO (preserva caracteres finos)
+    3. Gamma SUAVE (editores tem fundos proprios)
+    4. SEM CLAHE (nao redistribuir histograma local)
+    5. Sharpen com kernel menor (foca na borda dos caracteres)
+    6. L-channel only (preserva syntax highlighting)
+    """
+    target = 3200 if strength == "heavy" else 2400
+    img, scale_factor = smart_upscale(img, target)
+
+    # Bilateral minimo -- so tira noise, nao borra caracteres finos
+    params = {
+        "light":  (3, 15, 15),
+        "medium": (5, 20, 20),
+        "heavy":  (5, 30, 30),
+    }[strength]
+    d, sc, ss = params
+    img = cv2.bilateralFilter(img, d, sc, ss)
+
+    # LAB -- processar apenas L, preservar A/B (highlighting)
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+
+    # Mascara de cromaticidade para proteger highlights ainda mais
+    chroma_mask = compute_chroma_mask(lab, threshold=35.0)
+
+    # Gamma SUAVE -- editores de texto tem fundos coloridos que nao devem escurecer
+    gamma = {"light": 0.92, "medium": 0.88, "heavy": 0.82}[strength]
+    l = protected_gamma(l, gamma, chroma_mask, None)
+
+    # SEM CLAHE -- editores de texto com syntax highlighting ficam ruins com CLAHE
+    # porque redistribui o histograma local e muda a percepcao das cores
+
+    enhanced = cv2.merge([l, a, b])
+    enhanced = cv2.cvtColor(enhanced, cv2.COLOR_LAB2BGR)
+
+    # Sharpen com sigma menor (1.5 em vez de 3.0) -- foca nas bordas de caracteres
+    sharp = {"light": 0.3, "medium": 0.5, "heavy": 0.7}[strength]
+    enhanced = gentle_sharpen(enhanced, sharp, sigma=1.5)
+
+    return enhanced, scale_factor
+
+
+# ---------------------------------------------------------------------------
+# Cache (Melhoria 5)
+# ---------------------------------------------------------------------------
+
+def cache_cleanup():
+    """Remove arquivos de cache expirados."""
+    now = time.time()
+    try:
+        for fname in os.listdir(CACHE_DIR):
+            fpath = os.path.join(CACHE_DIR, fname)
+            if os.path.isfile(fpath) and now - os.path.getmtime(fpath) > CACHE_TTL:
+                os.remove(fpath)
+    except OSError:
+        pass
+
+
+def cache_store(contents: bytes) -> str:
+    """Salva conteudo no cache e retorna o hash."""
+    file_hash = hashlib.sha256(contents).hexdigest()[:16]
+    cache_path = os.path.join(CACHE_DIR, file_hash)
+    with open(cache_path, "wb") as f:
+        f.write(contents)
+    return file_hash
+
+
+def cache_load(file_hash: str) -> bytes | None:
+    """Carrega conteudo do cache pelo hash. Retorna None se nao encontrado/expirado."""
+    cache_path = os.path.join(CACHE_DIR, file_hash)
+    if not os.path.isfile(cache_path):
+        return None
+    if time.time() - os.path.getmtime(cache_path) > CACHE_TTL:
+        os.remove(cache_path)
+        return None
+    # Touch para estender TTL durante uso ativo
+    os.utime(cache_path, None)
+    return open(cache_path, "rb").read()
 
 
 # ---------------------------------------------------------------------------
@@ -374,28 +609,95 @@ def enhance_scan(img: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 class Mode(str, Enum):
+    auto = "auto"
     color = "color"
     bw = "bw"
     highcontrast = "highcontrast"
     scan = "scan"
+    text = "text"
 
 
 class Strength(str, Enum):
+    auto = "auto"
     light = "light"
     medium = "medium"
     heavy = "heavy"
 
 
+def process_image(img: np.ndarray, mode: str, strength: str, orig_w: int, orig_h: int):
+    """
+    Processa a imagem com o modo e intensidade especificados.
+    Retorna (result_array, extra_headers_dict).
+    """
+    start_time = time.time()
+    quality_info = None
+
+    # Auto-deteccao (Melhoria 1)
+    if mode == "auto" or strength == "auto":
+        quality_info = analyze_input_quality(img)
+
+    actual_strength = strength
+    if strength == "auto":
+        actual_strength = quality_info["suggested_strength"]
+
+    actual_mode = mode
+    if mode == "auto":
+        # Heuristica simples: usar colorido como default do auto
+        actual_mode = "color"
+
+    # Executar pipeline
+    scale_factor = 1.0
+    if actual_mode == "scan":
+        result, scale_factor = enhance_scan(img)
+    elif actual_mode == "bw":
+        result, scale_factor = enhance_screenshot_bw(img, actual_strength)
+    elif actual_mode == "highcontrast":
+        result, scale_factor = enhance_highcontrast(img, actual_strength)
+    elif actual_mode == "text":
+        result, scale_factor = enhance_text(img, actual_strength)
+    else:
+        result, scale_factor = enhance_screenshot(img, actual_strength)
+
+    elapsed = int((time.time() - start_time) * 1000)
+
+    if len(result.shape) == 2:
+        out_h, out_w = result.shape
+    else:
+        out_h, out_w = result.shape[:2]
+
+    headers = {
+        "X-Image-Width": str(out_w),
+        "X-Image-Height": str(out_h),
+        "X-Image-Mode": actual_mode,
+        "X-Image-Strength": actual_strength,
+        "X-Original-Width": str(orig_w),
+        "X-Original-Height": str(orig_h),
+        "X-Scale-Factor": f"{scale_factor:.2f}",
+        "X-Processing-Time-Ms": str(elapsed),
+    }
+
+    if quality_info:
+        headers["X-Quality-Score"] = str(quality_info["score"])
+        headers["X-Quality-Strength"] = quality_info["suggested_strength"]
+        if quality_info["warnings"]:
+            headers["X-Quality-Warning"] = quality_info["warnings"][0]
+
+    expose = ",".join(headers.keys())
+    headers["Access-Control-Expose-Headers"] = expose
+
+    return result, headers
+
+
 @app.post("/enhance")
 async def enhance_image(
     file: UploadFile = File(...),
-    mode: Mode = Query(default=Mode.color),
-    strength: Strength = Query(default=Strength.medium),
+    mode: Mode = Query(default=Mode.auto),
+    strength: Strength = Query(default=Strength.auto),
 ):
     if file.content_type and file.content_type not in ALLOWED_TYPES:
         raise HTTPException(
             status_code=422,
-            detail=f"Formato '{file.content_type}' nao suportado. "
+            detail=f"Formato '{file.content_type}' não suportado. "
                    f"Use PNG, JPEG, WebP ou BMP.",
         )
 
@@ -406,44 +708,75 @@ async def enhance_image(
         raise HTTPException(
             status_code=413,
             detail=f"Arquivo muito grande ({size_mb:.1f} MB). "
-                   f"O limite e {MAX_FILE_SIZE // (1024 * 1024)} MB. "
-                   f"Tente reduzir a resolucao ou recortar a imagem.",
+                   f"O limite é {MAX_FILE_SIZE // (1024 * 1024)} MB. "
+                   f"Tente reduzir a resolução ou recortar a imagem.",
         )
 
     if len(contents) == 0:
         raise HTTPException(
             status_code=422,
-            detail="Arquivo vazio. Selecione uma imagem valida.",
+            detail="Arquivo vazio. Selecione uma imagem válida.",
         )
 
+    # Cache: salvar para re-processamento futuro
+    cache_cleanup()
+    file_hash = cache_store(contents)
+
     img = bytes_to_cv2(contents)
+    orig_h, orig_w = img.shape[:2]
 
-    if mode == Mode.scan:
-        result = enhance_scan(img)
-    elif mode == Mode.bw:
-        result = enhance_screenshot_bw(img, strength.value)
-    elif mode == Mode.highcontrast:
-        result = enhance_highcontrast(img, strength.value)
-    else:
-        result = enhance_screenshot(img, strength.value)
-
-    if len(result.shape) == 2:
-        out_h, out_w = result.shape
-    else:
-        out_h, out_w = result.shape[:2]
+    result, headers = process_image(img, mode.value, strength.value, orig_w, orig_h)
+    headers["X-File-Hash"] = file_hash
 
     _, buffer = cv2.imencode(".png", result)
     return StreamingResponse(
         io.BytesIO(buffer.tobytes()),
         media_type="image/png",
-        headers={
-            "Content-Disposition": "attachment; filename=enhanced.png",
-            "X-Image-Width": str(out_w),
-            "X-Image-Height": str(out_h),
-            "X-Image-Mode": mode.value,
-            "Access-Control-Expose-Headers": "X-Image-Width,X-Image-Height,X-Image-Mode",
-        },
+        headers=headers,
     )
+
+
+@app.post("/enhance-cached")
+async def enhance_cached(
+    file_hash: str = Query(...),
+    mode: Mode = Query(default=Mode.auto),
+    strength: Strength = Query(default=Strength.auto),
+):
+    """Re-processa uma imagem ja enviada usando o cache. Evita re-upload."""
+    contents = cache_load(file_hash)
+    if contents is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Imagem não encontrada no cache. Envie novamente.",
+        )
+
+    img = bytes_to_cv2(contents)
+    orig_h, orig_w = img.shape[:2]
+
+    result, headers = process_image(img, mode.value, strength.value, orig_w, orig_h)
+    headers["X-File-Hash"] = file_hash
+
+    _, buffer = cv2.imencode(".png", result)
+    return StreamingResponse(
+        io.BytesIO(buffer.tobytes()),
+        media_type="image/png",
+        headers=headers,
+    )
+
+
+@app.post("/analyze")
+async def analyze_image(file: UploadFile = File(...)):
+    """Analisa qualidade da imagem sem processar. Retorna score e recomendacao."""
+    contents = await file.read()
+    if len(contents) == 0:
+        raise HTTPException(status_code=422, detail="Arquivo vazio.")
+
+    img = bytes_to_cv2(contents)
+    info = analyze_input_quality(img)
+    h, w = img.shape[:2]
+    info["width"] = w
+    info["height"] = h
+    return info
 
 
 @app.get("/health")
