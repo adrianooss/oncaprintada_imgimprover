@@ -36,6 +36,8 @@ function App() {
   const [processedWith, setProcessedWith] = useState(null);
   const [autoEnhance, setAutoEnhance] = useState(false);
   const [showFlash, setShowFlash] = useState(false);
+  const [history, setHistory] = useState([]);
+  const [historyOpen, setHistoryOpen] = useState(true);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -243,7 +245,8 @@ function App() {
       const processingTime = res.headers.get("X-Processing-Time-Ms");
 
       if (hash) setFileHash(hash);
-      setEnhanced(URL.createObjectURL(blob));
+      const enhancedUrl = URL.createObjectURL(blob);
+      setEnhanced(enhancedUrl);
 
       const qi = {};
       if (qualScore) qi.score = parseFloat(qualScore);
@@ -253,7 +256,20 @@ function App() {
       if (actualStrength) qi.strength = actualStrength;
       if (processingTime) qi.time = parseInt(processingTime);
       setQualityInfo(qi);
-      setProcessedWith({ mode: actualMode, strength: actualStrength });
+      const pw = { mode: actualMode, strength: actualStrength };
+      setProcessedWith(pw);
+
+      // ── Gravar no histórico da sessão ──
+      setHistory(prev => [{
+        id: crypto.randomUUID(),
+        timestamp: Date.now(),
+        fileName: file.name,
+        originalUrl: preview,
+        enhancedUrl,
+        originalFile: file,
+        qualityInfo: { ...qi },
+        processedWith: { ...pw },
+      }, ...prev]);
 
       const dims = w && h ? ` Dimensões: ${w}×${h}px.` : "";
       const timeStr = processingTime ? ` Tempo: ${processingTime}ms.` : "";
@@ -279,6 +295,29 @@ function App() {
     setError(null); setStatusMsg(""); setFileHash(null);
     setQualityInfo(null); setProcessedWith(null);
   };
+
+  // ── Histórico da sessão ──
+  const restoreFromHistory = useCallback((entry) => {
+    setFile(entry.originalFile);
+    setPreview(entry.originalUrl);
+    setEnhanced(entry.enhancedUrl);
+    setQualityInfo(entry.qualityInfo);
+    setProcessedWith(entry.processedWith);
+    setMode(entry.processedWith.mode || "auto");
+    setStrength(entry.processedWith.strength || "auto");
+    setError(null);
+    setFileHash(null);
+    setStatusMsg(`Resultado restaurado: "${entry.fileName}"`);
+  }, []);
+
+  const clearHistory = useCallback(() => {
+    history.forEach(entry => {
+      if (entry.originalUrl !== preview) URL.revokeObjectURL(entry.originalUrl);
+      if (entry.enhancedUrl !== enhanced) URL.revokeObjectURL(entry.enhancedUrl);
+    });
+    setHistory([]);
+    setStatusMsg("Histórico da sessão limpo.");
+  }, [history, preview, enhanced]);
 
   const uploadKeyDown = (e) => {
     if (e.key === "Enter" || e.key === " ") {
@@ -495,6 +534,64 @@ function App() {
                 </div>
               </section>
             </div>
+          )}
+
+          {/* ── Histórico da sessão ── */}
+          {history.length > 0 && (
+            <section className="history-section" aria-labelledby="history-heading">
+              <div className="history-header">
+                <button
+                  className="history-toggle"
+                  onClick={() => setHistoryOpen(prev => !prev)}
+                  aria-expanded={historyOpen}
+                  aria-controls="history-list"
+                >
+                  <span className="history-toggle-icon" aria-hidden="true">
+                    {historyOpen ? "\u25BC" : "\u25B6"}
+                  </span>
+                  <h2 id="history-heading">
+                    Histórico da sessão ({history.length})
+                  </h2>
+                </button>
+                <Tooltip id="tip-clear-history" text="Remove todo o histórico desta sessão">
+                  <button
+                    className="btn btn-clear-history"
+                    onClick={clearHistory}
+                    aria-describedby="tip-clear-history"
+                  >
+                    Limpar
+                  </button>
+                </Tooltip>
+              </div>
+
+              {historyOpen && (
+                <ul id="history-list" className="history-list" role="list" aria-label="Resultados anteriores">
+                  {history.map((entry) => (
+                    <li key={entry.id} className="history-item">
+                      <button
+                        className="history-card"
+                        onClick={() => restoreFromHistory(entry)}
+                        aria-label={`Restaurar ${entry.fileName}, ${modeLabel(entry.processedWith.mode)} / ${strengthLabel(entry.processedWith.strength)}${entry.qualityInfo.score !== undefined ? `, qualidade ${Math.round(entry.qualityInfo.score * 100)}%` : ""}`}
+                      >
+                        <img src={entry.enhancedUrl} alt="" className="history-thumb" loading="lazy" />
+                        <div className="history-meta">
+                          <span className="history-filename" title={entry.fileName}>
+                            {entry.fileName}
+                          </span>
+                          <span className="history-details">
+                            {modeLabel(entry.processedWith.mode)} / {strengthLabel(entry.processedWith.strength)}
+                            {entry.qualityInfo.score !== undefined && ` · ${Math.round(entry.qualityInfo.score * 100)}%`}
+                          </span>
+                          <time className="history-time" dateTime={new Date(entry.timestamp).toISOString()}>
+                            {new Date(entry.timestamp).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                          </time>
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           )}
         </main>
       </div>
