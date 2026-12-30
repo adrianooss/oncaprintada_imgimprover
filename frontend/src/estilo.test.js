@@ -14,3 +14,13 @@ describe('App.css', () => {
     expect(regra).toMatch(/flex-wrap:\s*wrap/)
   })
 })
+
+describe('index.css', () => {
+  it('a largura da dica não depende da largura do botão', () => {
+    // Cicatriz: com left: 50%, a dica cabia em meio botão. "Conferir leitura"
+    // saía com 69 x 239 px e o começo do texto acima do topo da tela.
+    const base = readFileSync(`${process.cwd()}/src/index.css`, 'utf-8')
+    const regra = base.match(/^\.tooltip-text \{([^}]*)\}/m)?.[1]
+    expect(regra).toMatch(/width:\s*max-content/)
+  })
+})

@@ -204,6 +204,8 @@ Configuráveis por variável de ambiente: `ALLOWED_ORIGINS`, `RATE_LIMIT`, `RATE
 
 `CONFIAR_NO_PROXY=1` faz o limite de taxa usar o `X-Real-IP`. Ligue **só** atrás de um proxy seu (o compose já liga): exposto direto, qualquer um inventaria o próprio IP.
 
+Com outro proxy na frente (Caddy, Traefik), não há nada a configurar: o nginx lê o visitante no `X-Forwarded-For`, desde que ele chegue por um endereço de rede interna.
+
 ---
 
 ## Estrutura

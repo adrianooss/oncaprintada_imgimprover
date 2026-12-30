@@ -2,6 +2,14 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [Não lançado]
+
+- **O limite de taxa continuava um só para todos quando há outro proxy na frente**
+  (Caddy, Traefik). O nginx passa a ler o endereço do visitante no
+  `X-Forwarded-For`, aceito só quando vem da rede interna.
+- As dicas dos botões abriam estreitas, e a de "Conferir leitura" saía cortada no
+  topo da tela. Agora têm largura própria e abrem para baixo se faltar espaço.
+
 ## [3.0.0] — 2026-12-30
 
 O motor de imagem foi refeito, e pela primeira vez medido contra gabarito.

@@ -35,6 +35,8 @@ paralelo. Depois de `docker compose up -d --build --wait`, rode também com
 | Ponto fraco em JPEG reforçado, quina de caixa limpa | `test_imagem.py` | **R1, R2** |
 | Copiar: sucesso, recusa e recusa seguida de sucesso | `copiar.test.jsx` | — |
 | Barra de ações quebra linha | `estilo.test.js` | V7 |
+| Dica com largura própria, e para baixo sem espaço em cima | `estilo.test.js`, `Tooltip.test.jsx` | V7 |
+| Limite de taxa por visitante atrás de outro proxy | `verificar.py --docker` | — |
 | Vazamento de Object URL (4 testes) | `App.test.jsx` | **R6, R7** |
 | Fallback do `randomUUID` | `App.test.jsx` | — |
 | Foco do diálogo, ida e volta | `App.test.jsx` | **R11** |
@@ -104,6 +106,8 @@ Reduza a janela para 320 px **com um resultado na tela**: é quando todos os bot
 aparecem. Vazia, a página passava; com o botão Copiar media 486 px.
 → Nada rola horizontalmente? A barra de controles quebra em linhas?
 → A comparação vira coluna única?
+→ As dicas cabem na tela nos três idiomas, de 320 a 1920 px e com a página rolada?
+Meça as `.tooltip-text`: invisíveis, elas também criam rolagem lateral.
 
 ### V8 — carga
 Cole 25 imagens seguidas processando cada uma.

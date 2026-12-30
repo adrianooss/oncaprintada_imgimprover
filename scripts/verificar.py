@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -65,7 +66,7 @@ def resumo(saida: str) -> str:
 
 
 def docker() -> list[tuple[str, bool, str]]:
-    """O que só existe na imagem pronta: usuário, OCR, cabeçalhos, bundle."""
+    """O que só existe na imagem pronta: usuário, OCR, cabeçalhos, bundle, limite."""
     def pega(caminho):
         with urllib.request.urlopen(ENDERECO + caminho, timeout=10) as r:
             return r.read().decode("utf-8", "replace"), r.headers
@@ -82,6 +83,22 @@ def docker() -> list[tuple[str, bool, str]]:
     feitos.append(("R12 bundle sem localhost", "localhost:8000" not in corpo, ""))
     feitos.append(("CSP e nosniff nos assets",
                    bool(cab.get("Content-Security-Policy") and cab.get("X-Content-Type-Options")), str(cab)))
+
+    # Cicatriz: na VPS há outro proxy na frente, e todos os visitantes chegavam com o
+    # IP dele. Um esgota o limite: o outro tem de passar, e inventar um endereço na
+    # frente do seu não pode render limite novo.
+    def pede(origem):
+        r = urllib.request.Request(f"{ENDERECO}/api/enhance-cached?file_hash={'0' * 16}",
+                                   data=b"", headers={"X-Forwarded-For": origem})
+        try:
+            return urllib.request.urlopen(r, timeout=10).status
+        except urllib.error.HTTPError as e:
+            return e.code
+    with ThreadPoolExecutor(8) as fila:
+        esgotou = 429 in fila.map(pede, ["198.51.100.1"] * 150)
+    outro, forjado = pede("198.51.100.2"), pede("192.0.2.7, 198.51.100.1")
+    feitos.append(("Limite de taxa por visitante", (esgotou, outro, forjado) == (True, 404, 429),
+                   f"esgotou={esgotou} outro={outro} (404) forjado={forjado} (429)"))
     return feitos
 
 
