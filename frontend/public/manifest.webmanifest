@@ -1,0 +1,13 @@
+{
+  "name": "Onça Printada",
+  "short_name": "Onça",
+  "description": "Torna legíveis prints de sistemas contábeis para relatórios e prestações de contas.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0e0d0a",
+  "theme_color": "#0e0d0a",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/logo.png", "sizes": "680x351", "type": "image/png" }
+  ]
+}

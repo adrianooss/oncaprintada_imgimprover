@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Vite: .env.development é versionado (só dev); segredos ficam em .env*.local
+.env
+.env*.local
