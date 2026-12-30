@@ -68,6 +68,8 @@ jobs:
           arquivo=$(curl -s http://localhost:3000/ | grep -o 'assets/index-[^"]*\.js')
           curl -s "http://localhost:3000/$arquivo" | grep -q 'localhost:8000' && exit 1
           echo "bundle limpo"
+      - name: Limite de taxa por visitante, e o resto da conferência local
+        run: python3 scripts/verificar.py --docker
       - name: Processar uma imagem pelo proxy /api
         run: |
           python -c "

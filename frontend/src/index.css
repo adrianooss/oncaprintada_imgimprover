@@ -76,8 +76,10 @@ body {
 .tooltip-text {
   position: absolute;
   bottom: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  /* Sem isto a dica cabe no espaço que sobra dentro do botão, e sai estreita e
+     alta a ponto de passar do topo da tela. */
+  width: max-content;
   padding: 6px 10px;
   background: #2a2718;
   color: var(--cream);
@@ -92,6 +94,37 @@ body {
   max-width: 260px;
   text-align: center;
   white-space: normal;
+}
+
+.tooltip-text.abaixo {
+  bottom: auto;
+  top: calc(100% + 8px);
+}
+
+/* Na ponta direita da barra, a dica cresce para a esquerda. */
+.control-actions .tooltip-text,
+.history-section .tooltip-text {
+  left: auto;
+  right: 0;
+}
+
+/* Tela estreita: a dica ocupa a largura do grupo, e não a do botão. */
+@media (max-width: 900px) {
+  .controls,
+  .control-actions {
+    position: relative;
+  }
+
+  .controls .tooltip-wrapper {
+    position: static;
+  }
+
+  .controls .tooltip-text {
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+  }
 }
 
 /* Aparece no hover e no foco de TECLADO.
