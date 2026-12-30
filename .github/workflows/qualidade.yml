@@ -1,0 +1,94 @@
+name: Bateria de qualidade
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      # Sem o binário, o teste de integração da conferência é pulado e a
+      # cobertura real do OCR nunca é exercida.
+      # O laboratório desenha com a DejaVu quando não há Arial.
+      - name: Instalar tesseract e fonte
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-por fonts-dejavu-core
+      - name: Instalar dependências
+        working-directory: backend
+        run: pip install -r requirements-dev.txt
+      - name: pytest
+        working-directory: backend
+        run: python -m pytest
+      - name: Laboratório de imagem
+        working-directory: backend
+        run: python -m bench.laboratorio --exigir
+      - name: Harness dos agentes em dia
+        run: python scripts/harness.py --conferir
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Instalar dependências
+        working-directory: frontend
+        run: npm ci
+      # lint + testes + build, na mesma ordem da porta de qualidade local.
+      - name: Bateria
+        working-directory: frontend
+        run: npm run battery
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir imagens
+        run: docker compose build
+      # --wait usa o healthcheck. O laço antigo procurava "onca_printada-backend-1",
+      # nome que depende da pasta: no GitHub ela se chama oncaprintada_imgimprover
+      # e a espera falharia sempre.
+      - name: Subir e esperar ficar saudável
+        run: docker compose up -d --wait --wait-timeout 120 || { docker compose logs; exit 1; }
+      - name: O backend não pode rodar como root (R13)
+        run: docker compose exec -T backend id | grep -q 'uid=10001'
+      - name: A conferência de leitura precisa estar disponível na imagem
+        run: curl -s http://localhost:3000/api/health | grep -q '"ocr":true'
+      - name: O bundle não pode embutir localhost (R12)
+        run: |
+          arquivo=$(curl -s http://localhost:3000/ | grep -o 'assets/index-[^"]*\.js')
+          curl -s "http://localhost:3000/$arquivo" | grep -q 'localhost:8000' && exit 1
+          echo "bundle limpo"
+      - name: Processar uma imagem pelo proxy /api
+        run: |
+          python -c "
+          from struct import pack
+          import zlib
+          def chunk(t, d):
+              c = t + d
+              return pack('>I', len(d)) + c + pack('>I', zlib.crc32(c))
+          w = h = 64
+          raw = b''.join(b'\x00' + bytes([200]) * (w * 3) for _ in range(h))
+          png = (b'\x89PNG\r\n\x1a\n'
+                 + chunk(b'IHDR', pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                 + chunk(b'IDAT', zlib.compress(raw))
+                 + chunk(b'IEND', b''))
+          open('teste.png','wb').write(png)
+          "
+          codigo=$(curl -s -o saida.png -w '%{http_code}' -X POST \
+            "http://localhost:3000/api/enhance?mode=auto&strength=auto" \
+            -F "file=@teste.png;type=image/png")
+          [ "$codigo" = "200" ] || { echo "HTTP $codigo"; docker compose logs; exit 1; }
+          head -c 8 saida.png | grep -q PNG && echo "resultado é PNG"
+      - name: Encerrar
+        if: always()
+        run: docker compose down -v
