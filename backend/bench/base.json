@@ -1,0 +1,202 @@
+{
+ "erp_cinza": {
+  "digitos": 100.0,
+  "margem": 0.132,
+  "contraste": 6.71,
+  "fundo": 0.0,
+  "destaque": 0.0,
+  "halo": 0.0,
+  "traco": 1.17,
+  "ms": 424,
+  "modo": "color/medium",
+  "sem_tratar": {
+   "digitos": 100.0,
+   "margem": 0.131,
+   "contraste": 1.8,
+   "fundo": 0.0,
+   "destaque": 0.0,
+   "halo": 2.05,
+   "traco": 1.26
+  }
+ },
+ "erp_miudo": {
+  "digitos": 100.0,
+  "margem": 0.118,
+  "contraste": 6.6,
+  "fundo": 0.0,
+  "destaque": 0.0,
+  "halo": 0.0,
+  "traco": 1.26,
+  "ms": 242,
+  "modo": "color/medium",
+  "sem_tratar": {
+   "digitos": 100.0,
+   "margem": 0.112,
+   "contraste": 1.78,
+   "fundo": 0.0,
+   "destaque": 0.0,
+   "halo": 2.57,
+   "traco": 1.33
+  }
+ },
+ "erp_jpeg": {
+  "digitos": 100.0,
+  "margem": 0.102,
+  "contraste": 5.13,
+  "fundo": 1.56,
+  "destaque": 6.49,
+  "halo": 0.56,
+  "traco": 1.33,
+  "ms": 312,
+  "modo": "color/medium",
+  "sem_tratar": {
+   "digitos": 100.0,
+   "margem": 0.102,
+   "contraste": 1.72,
+   "fundo": 1.81,
+   "destaque": 7.81,
+   "halo": 8.54,
+   "traco": 1.33
+  }
+ },
+ "erp_ja_bom": {
+  "digitos": 100.0,
+  "margem": 0.131,
+  "contraste": 8.49,
+  "fundo": 0.0,
+  "destaque": 0.0,
+  "halo": 0.0,
+  "traco": 1.15,
+  "ms": 258,
+  "modo": "color/medium",
+  "sem_tratar": {
+   "digitos": 100.0,
+   "margem": 0.135,
+   "contraste": 4.78,
+   "fundo": 0.0,
+   "destaque": 0.0,
+   "halo": 7.6,
+   "traco": 1.24
+  }
+ },
+ "erp_delphi": {
+  "digitos": 100.0,
+  "margem": 0.132,
+  "contraste": 6.94,
+  "fundo": 0.0,
+  "destaque": 0.0,
+  "halo": 0.0,
+  "traco": 1.16,
+  "ms": 318,
+  "modo": "color/medium",
+  "sem_tratar": {
+   "digitos": 100.0,
+   "margem": 0.133,
+   "contraste": 2.4,
+   "fundo": 0.0,
+   "destaque": 0.0,
+   "halo": 6.61,
+   "traco": 1.25
+  }
+ },
+ "erp_grade": {
+  "digitos": 100.0,
+  "margem": 0.074,
+  "contraste": 6.72,
+  "fundo": 0.0,
+  "destaque": 0.0,
+  "halo": 0.0,
+  "traco": 1.25,
+  "ms": 179,
+  "modo": "color/medium",
+  "sem_tratar": {
+   "digitos": 100.0,
+   "margem": 0.076,
+   "contraste": 1.86,
+   "fundo": 0.0,
+   "destaque": 0.0,
+   "halo": 0.65,
+   "traco": 1.35
+  }
+ },
+ "erp_largo": {
+  "digitos": 100.0,
+  "margem": 0.178,
+  "contraste": 8.36,
+  "fundo": 0.0,
+  "destaque": 0.0,
+  "halo": 0.0,
+  "traco": 1.07,
+  "ms": 558,
+  "modo": "color/medium",
+  "sem_tratar": {
+   "digitos": 100.0,
+   "margem": 0.185,
+   "contraste": 2.16,
+   "fundo": 0.0,
+   "destaque": 0.0,
+   "halo": 0.0,
+   "traco": 1.04
+  }
+ },
+ "editor_escuro": {
+  "digitos": 100.0,
+  "margem": 0.183,
+  "contraste": 6.39,
+  "fundo": 0.0,
+  "destaque": 0.0,
+  "halo": 0.0,
+  "traco": 1.16,
+  "ms": 315,
+  "modo": "text/medium",
+  "sem_tratar": {
+   "digitos": 100.0,
+   "margem": 0.175,
+   "contraste": 2.94,
+   "fundo": 0.0,
+   "destaque": 0.0,
+   "halo": 9.83,
+   "traco": 1.25
+  }
+ },
+ "csv_claro": {
+  "digitos": 100.0,
+  "margem": 0.182,
+  "contraste": 5.96,
+  "fundo": 0.0,
+  "destaque": 0.0,
+  "halo": 0.0,
+  "traco": 1.18,
+  "ms": 260,
+  "modo": "text/medium",
+  "sem_tratar": {
+   "digitos": 100.0,
+   "margem": 0.174,
+   "contraste": 3.73,
+   "fundo": 0.0,
+   "destaque": 0.0,
+   "halo": 0.0,
+   "traco": 1.29
+  }
+ },
+ "papel_foto": {
+  "digitos": 100.0,
+  "margem": 0.117,
+  "contraste": 21.0,
+  "fundo": 0.0,
+  "destaque": 0.0,
+  "halo": 0.0,
+  "traco": 1.44,
+  "ms": 256,
+  "modo": "scan/n/a",
+  "sem_tratar": {
+   "digitos": 100.0,
+   "margem": 0.144,
+   "contraste": 2.3,
+   "fundo": 38.36,
+   "destaque": 0.0,
+   "halo": 15.57,
+   "traco": 1.33
+  }
+ }
+}

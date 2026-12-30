@@ -1,6 +1,10 @@
-fastapi>=0.109.0
-uvicorn[standard]>=0.27.0
-opencv-python-headless>=4.9.0
-pillow>=10.4.0
-python-multipart>=0.0.6
-numpy>=1.26.0
+# Versões exatas de propósito. OpenCV e NumPy mudam arredondamento entre versões,
+# e o PNG promete que o mesmo original gera os mesmos pixels (ADR 0002). Ao subir
+# qualquer uma: rode `python -m bench.laboratorio` antes e depois.
+fastapi==0.141.1
+uvicorn[standard]==0.52.4
+opencv-python-headless==5.0.0.93
+numpy==2.5.2
+pillow==12.3.0
+python-multipart==0.0.32
+pytesseract==0.3.13

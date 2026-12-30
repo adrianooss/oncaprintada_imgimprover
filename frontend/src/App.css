@@ -68,6 +68,7 @@
 }
 
 .control-actions {
+  flex-wrap: wrap; /* sem isto, um botão a mais estoura a tela de 320 px */
   display: flex;
   gap: 0.4rem;
   margin-left: auto;
@@ -199,6 +200,17 @@
 
 .upload-zone input {
   display: none;
+}
+
+/* O input de arquivo vive fora da upload-zone (controle interativo dentro de
+   outro controle e HTML invalido). Escondido sem display:none para continuar
+   acionavel via .click(). */
+.sr-only-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .upload-content {
@@ -648,13 +660,19 @@
   outline-offset: 2px;
 }
 
-.history-toggle h2 {
+.history-heading {
+  margin: 0;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.history-toggle {
   font-size: 0.7rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-muted);
-  margin: 0;
 }
 
 .history-toggle-icon {
@@ -752,4 +770,513 @@
   .history-list {
     grid-template-columns: 1fr;
   }
+}
+
+/* ── Seletor de idioma ───────────────────────────────────────────────── */
+.control-group-idioma select {
+  max-width: 11rem;
+}
+
+/* ── Alternador de comparação ────────────────────────────────────────── */
+.compare-switch {
+  display: flex;
+  gap: 0.3rem;
+  margin-bottom: 0.5rem;
+}
+
+.btn-switch {
+  font-size: 0.72rem;
+  padding: 0.3rem 0.7rem;
+}
+
+.btn-switch.is-active {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+/* ── Comparação sobreposta ───────────────────────────────────────────── */
+.compare-overlay {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.overlay-stage {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  touch-action: pan-y;
+}
+
+.overlay-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+/* O recorte revela o original por cima do melhorado. A imagem interna mantém
+   a largura do palco para os dois lados ficarem em registro pixel a pixel —
+   sem isso, a comparação mente. */
+.overlay-clip {
+  position: absolute;
+  inset: 0 auto 0 0;
+  overflow: hidden;
+}
+
+.overlay-clip .overlay-img {
+  width: auto;
+  height: 100%;
+  max-width: none;
+}
+
+.overlay-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--amber);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+.overlay-range {
+  width: 100%;
+  accent-color: var(--amber);
+  min-height: 24px;
+  cursor: ew-resize;
+}
+
+.overlay-range:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.overlay-hint {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.quality-badge-motivo {
+  font-style: italic;
+}
+
+.rodape-nota {
+  margin-top: 0.6rem;
+  font-size: 0.7rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* ── Movimento reduzido ──────────────────────────────────────────────── */
+/* O flash de pelo de onça é tela cheia e de alto contraste — o tipo de efeito
+   que dispara enxaqueca e sintoma vestibular. O hook já impede a renderização;
+   isto cobre quem chegou pelo CSS e neutraliza as transições restantes. */
+@media (prefers-reduced-motion: reduce) {
+  .onca-flash {
+    display: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ── Lote ─────────────────────────────────────────────────────────────── */
+.lote {
+  margin-top: 0.5rem;
+}
+
+.lote-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.lote-heading {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.lote-acoes {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.lote-progresso {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-hover);
+  overflow: hidden;
+  margin-bottom: 0.6rem;
+}
+
+.lote-progresso-fill {
+  height: 100%;
+  background: var(--amber);
+  transition: width 0.25s ease;
+}
+
+.lote-lista {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.lote-item {
+  display: grid;
+  grid-template-columns: 1.2rem 3rem minmax(0, 1fr) auto auto;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.35rem 0.6rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-height: 44px;
+}
+
+.lote-item-pronto { border-color: var(--amber-soft); }
+.lote-item-erro { border-color: var(--error); }
+
+.lote-estado {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.lote-item-pronto .lote-estado { color: var(--amber); }
+.lote-item-erro .lote-estado { color: var(--error); }
+
+.lote-item-processando .lote-estado {
+  animation: lote-pulsa 1s ease-in-out infinite;
+}
+
+@keyframes lote-pulsa {
+  50% { opacity: 0.3; }
+}
+
+.lote-miniatura {
+  width: 3rem;
+  height: 2.2rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.lote-miniatura:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.lote-miniatura img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lote-miniatura-vazia {
+  display: block;
+  cursor: default;
+}
+
+.lote-nome {
+  font-size: 0.78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lote-situacao {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.lote-erro {
+  grid-column: 3 / -1;
+  font-size: 0.7rem;
+  color: var(--error);
+}
+
+.btn-lote-baixar {
+  font-size: 0.68rem;
+  padding: 0.25rem 0.55rem;
+  min-height: 24px;
+}
+
+@media (max-width: 700px) {
+  .lote-item {
+    grid-template-columns: 1.2rem 2.5rem minmax(0, 1fr) auto;
+  }
+
+  .lote-situacao {
+    grid-column: 3 / -1;
+  }
+}
+
+/* ── Prancha A4 ───────────────────────────────────────────────────────── */
+.prancha-barra {
+  display: flex; flex-wrap: wrap; gap: .6rem;
+  align-items: center; justify-content: space-between;
+  margin-bottom: .5rem;
+}
+
+.prancha-heading {
+  margin: 0; font-size: .72rem; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted);
+}
+
+.prancha-acoes { display: flex; gap: .4rem; }
+
+.prancha-dica {
+  font-size: .74rem; color: var(--text-muted);
+  margin-bottom: .9rem; max-width: 60ch;
+}
+
+/* As folhas têm tamanho de papel de verdade; em tela estreita o contêiner
+   rola. Encolher a folha para caber faria o preview mentir sobre o que sai na
+   impressora — e é olhando o preview que o usuário decide. */
+.prancha-folhas {
+  display: flex; flex-direction: column; align-items: center;
+  gap: 1rem; overflow-x: auto; padding-bottom: .5rem;
+}
+
+/* A folha é sempre branca e com tinta escura, nos dois temas: ela existe para
+   virar papel, e papel não tem modo escuro. */
+.folha {
+  background: #ffffff;
+  color: #16130c;
+  flex: 0 0 auto;
+  width: 210mm;
+  height: 297mm;
+  padding: 14mm 14mm 12mm;
+  display: flex;
+  flex-direction: column;
+  gap: 6mm;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+.folha-topo {
+  display: flex; gap: 1rem; align-items: baseline; justify-content: space-between;
+  padding-bottom: 2mm;
+  border-bottom: 1px solid #c8c0ac;
+  font-size: 9.5pt;
+}
+
+.folha-arquivo {
+  font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.folha-paginacao { color: #6b6350; white-space: nowrap; }
+
+.folha-imagem {
+  flex: 1;
+  display: flex; align-items: center; justify-content: center;
+  min-height: 0;
+}
+
+.folha-imagem img {
+  max-width: 100%;
+  max-height: 195mm;
+  object-fit: contain;
+  border: 1px solid #ddd6c4;
+}
+
+.folha-legenda {
+  border-top: 1px solid #c8c0ac;
+  padding-top: 3mm;
+  font-size: 8.5pt;
+  line-height: 1.45;
+}
+
+.folha-legenda dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(38mm, 1fr));
+  gap: 2mm 5mm;
+  margin: 0 0 2.5mm;
+}
+
+.folha-legenda dt {
+  font-size: 7pt; text-transform: uppercase; letter-spacing: .05em;
+  color: #6b6350; margin-bottom: .3mm;
+}
+
+.folha-legenda dd { margin: 0; }
+.folha-legenda .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 7.5pt; }
+
+.folha-declaracao {
+  margin: 0; font-size: 7pt; line-height: 1.4; color: #6b6350;
+}
+
+/* ── Impressão ────────────────────────────────────────────────────────── */
+@page { size: A4 portrait; margin: 0; }
+
+@media print {
+  .no-imprimir,
+  .header, .controls, .quality-info, .settings-hint,
+  .history-section, .skip-link, .onca-flash { display: none !important; }
+
+  html, body, .app, #root {
+    background: #ffffff !important;
+    margin: 0 !important; padding: 0 !important;
+    max-width: none !important;
+  }
+
+  .prancha-folhas { gap: 0; }
+
+  .folha {
+    border: 0; border-radius: 0;
+    /* Uma folha por página, sem órfã no fim. */
+    break-after: page;
+    break-inside: avoid;
+  }
+
+  .folha:last-child { break-after: auto; }
+
+  .folha-imagem img { max-height: 190mm; }
+}
+
+/* ── Orientação por folha ─────────────────────────────────────────────── */
+/* Balancete é faixa larga e baixa; em retrato ele ocuparia menos de um terço
+   da folha. Páginas nomeadas deixam cada folha escolher sua orientação. */
+@page retrato { size: A4 portrait; margin: 0; }
+@page paisagem { size: A4 landscape; margin: 0; }
+
+.folha-paisagem {
+  width: 297mm;
+  height: 210mm;
+}
+
+.folha-paisagem .folha-imagem img { max-height: 128mm; }
+
+@media print {
+  .folha-retrato { page: retrato; }
+  .folha-paisagem { page: paisagem; }
+  .prancha-folhas { overflow: visible; }
+}
+
+/* ── Conferência de leitura ───────────────────────────────────────────── */
+.conferencia {
+  margin-top: .8rem;
+  padding: .9rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.conferencia-topo {
+  display: flex; gap: 1rem; align-items: center; justify-content: space-between;
+  margin-bottom: .6rem;
+}
+
+.conferencia-heading {
+  margin: 0; font-size: .72rem; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted);
+}
+
+.conferencia-carregando { font-size: .82rem; color: var(--text-muted); margin: 0; }
+
+.conferencia-resumo {
+  margin: 0 0 .5rem;
+  font-size: .86rem;
+  padding: .45rem .7rem;
+  border-radius: 5px;
+  border-left: 3px solid var(--border-hover);
+  background: var(--surface-hover);
+}
+
+.conferencia-boa { border-left-color: #6b9e5a; }
+.conferencia-atencao { border-left-color: var(--amber); }
+.conferencia-ruim { border-left-color: var(--error); }
+
+.conferencia-alerta {
+  margin: 0 0 .6rem;
+  font-size: .8rem;
+  color: var(--error);
+  font-weight: 500;
+}
+
+/* O overlay usa porcentagem: a imagem é redimensionada pelo CSS e as marcas
+   acompanham sem recalcular nada em JS. */
+/* `width: fit-content` e não `100%`: um resultado menor que o contêiner não
+   pode ser esticado, senão o preview aparece borrado e a conferência julga uma
+   imagem que não é a que vai ser baixada. As marcas usam porcentagem e
+   acompanham a caixa, seja qual for o tamanho renderizado. */
+.conferencia-mapa {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: .7rem;
+}
+
+.conferencia-mapa img { display: block; max-width: 100%; height: auto; }
+
+.conferencia-marcas { position: absolute; inset: 0; }
+
+.marca {
+  position: absolute;
+  border: 2px solid var(--amber);
+  border-radius: 2px;
+  background: rgba(198, 162, 74, 0.14);
+}
+
+/* Valor numérico mal lido custa mais que um cabeçalho mal lido. */
+.marca-numero {
+  border-color: var(--error);
+  background: rgba(232, 116, 97, 0.18);
+}
+
+.conferencia-lista {
+  display: flex; flex-wrap: wrap; gap: .3rem;
+  list-style: none; padding: 0; margin: 0 0 .7rem;
+  counter-reset: none;
+}
+
+.conferencia-lista li {
+  display: inline-flex; align-items: baseline; gap: .35rem;
+  font-size: .74rem;
+  padding: .2rem .5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.conferencia-lista li.e-numero { border-color: var(--error); }
+
+.conferencia-texto { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.conferencia-conf { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+.conferencia-nota {
+  margin: 0;
+  font-size: .72rem;
+  line-height: 1.5;
+  color: var(--text-muted);
 }

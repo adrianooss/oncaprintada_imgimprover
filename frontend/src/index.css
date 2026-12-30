@@ -94,9 +94,13 @@ body {
   white-space: normal;
 }
 
-/* Show on hover OR focus-within (keyboard accessible) */
+/* Aparece no hover e no foco de TECLADO.
+   `:focus-within` disparava também no foco programático — ao carregar uma
+   imagem, o botão "Melhorar" recebe foco sozinho e a dica abria por cima do
+   cabeçalho, sem ninguém ter pedido. `:focus-visible` é exatamente a distinção
+   que falta: o navegador só o aplica quando o foco veio do teclado. */
 .tooltip-wrapper:hover .tooltip-text,
-.tooltip-wrapper:focus-within .tooltip-text {
+.tooltip-wrapper:has(:focus-visible) .tooltip-text {
   opacity: 1;
   pointer-events: auto;
 }

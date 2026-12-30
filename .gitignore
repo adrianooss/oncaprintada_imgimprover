@@ -4,3 +4,17 @@ __pycache__/
 *.pyc
 .env.local
 .venv/
+venv/
+
+# Pacotes de distribuição / backups locais — nunca versionar
+*.zip
+*.tar.gz
+
+# Prints reais para conferência: dado de terceiro, nunca versionar
+amostras/
+
+# Artefatos de teste
+.pytest_cache/
+coverage/
+htmlcov/
+.coverage
